@@ -108,9 +108,32 @@ PATCH
   cp config.log "$OUT/reports/$name-config.log"
   if [[ -f config.status ]]; then cp config.status "$OUT/reports/$name-config.status"; fi
 )
-build_autotools ogg
-build_autotools vorbis
+if [[ -n "$CROSS" ]]; then
+  SSP_ARCHIVE="$("$CC" -print-file-name=libssp.a)"
+  [[ -f "$SSP_ARCHIVE" ]] || { echo "Runtime estático libssp.a não encontrado no MinGW: $SSP_ARCHIVE" >&2; exit 1; }
+  printf '%s\n' "$SSP_ARCHIVE" > "$OUT/reports/mingw-libssp.txt"
+  "${CROSS}nm" -g --defined-only "$SSP_ARCHIVE" > "$OUT/reports/mingw-libssp-symbols.txt"
+  for symbol in __memcpy_chk __memset_chk; do
+    grep -Eq "[[:space:]]_?${symbol}$" "$OUT/reports/mingw-libssp-symbols.txt" || { echo "Símbolo ausente em libssp.a: $symbol" >&2; exit 1; }
+  done
+fi
 build_autotools opus --disable-doc --disable-extra-programs
+if [[ -n "$CROSS" ]]; then
+  python3 - "$PREFIX/lib/pkgconfig/opus.pc" <<'PYCODE'
+from pathlib import Path
+import sys
+file = Path(sys.argv[1])
+lines = file.read_text().splitlines()
+indices = [i for i, line in enumerate(lines) if line.startswith('Libs.private:')]
+if len(indices) != 1:
+    raise RuntimeError('Metadados Opus divergentes: revisar Libs.private')
+i = indices[0]
+if '-lssp' not in lines[i].split():
+    lines[i] += ' -lssp'
+file.write_text('\n'.join(lines) + '\n')
+PYCODE
+  cp "$PREFIX/lib/pkgconfig/opus.pc" "$OUT/reports/opus.pc"
+fi
 (
   cd "$WORK"
   "$PKG_CONFIG" --static --print-errors --exists opus
@@ -132,6 +155,8 @@ int main(void) {
 C
   "$CC" $CPPFLAGS $CFLAGS "${opus_cflags[@]}" opus-link.c $LDFLAGS "${opus_libs[@]}" -o "opus-link$EXE"
 ) > "$OUT/reports/opus-link.txt" 2>&1
+build_autotools ogg
+build_autotools vorbis
 build_autotools lame --disable-frontend --disable-nasm
 (
   cd "$WORK/src/zlib"
