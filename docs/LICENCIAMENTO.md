@@ -12,3 +12,5 @@ As bibliotecas FFmpeg e dependências são ligadas estaticamente ao executável 
 - Caso a organização deseje licenciar os scripts próprios separadamente, definir os termos antes da distribuição; os scripts necessários à compilação devem poder ser fornecidos sob termos compatíveis com as obrigações dos componentes.
 
 Referências: https://ffmpeg.org/legal.html ; https://ffmpeg.org/doxygen/6.1/md_LICENSE.html ; https://www.gnu.org/licenses/lgpl-3.0.html ; https://openssl-library.org/source/ ; https://xiph.org/downloads/ ; https://opus-codec.org/downloads/ ; https://lame.sourceforge.io/ ; https://zlib.net/ .
+
+A receita inclui a adaptação do configure do Vorbis para Darwin (remoção da opção legada `-force_cpusubtype_ALL`), aplicada deterministicamente às fontes verificadas durante a compilação. Preserve a receita do commit correspondente junto às fontes.

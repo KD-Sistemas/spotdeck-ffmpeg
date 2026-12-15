@@ -45,8 +45,22 @@ python3 "$ROOT/scripts/sources.py" verify "$SOURCES"
 [[ ! -e "$WORK" && ! -e "$OUT" ]] || { echo "Remova os diretórios de trabalho e saída deste alvo antes de recompilar." >&2; exit 2; }
 mkdir -p "$WORK/src" "$PREFIX" "$OUT/licenses" "$OUT/reports"
 export PKG_CONFIG_PATH='' PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig"
+unset PKG_CONFIG_SYSROOT_DIR
+PKG_CONFIG="$(command -v pkg-config)"
+export PKG_CONFIG
 export CPPFLAGS="-I$PREFIX/include" LDFLAGS="$LDFLAGS -L$PREFIX/lib"
 export ZERO_AR_DATE=1
+collect_failure() {
+  local status="$?" name
+  if [[ "$status" -ne 0 ]]; then
+    if [[ -f "$OUT/reports/opus-link.txt" ]]; then tail -n 40 "$OUT/reports/opus-link.txt" >&2 || true; fi
+    for name in ogg vorbis opus lame zlib openssl ffmpeg; do
+      if [[ -f "$WORK/src/$name/config.log" ]]; then cp "$WORK/src/$name/config.log" "$OUT/reports/$name-config.log" || true; fi
+    done
+    if [[ -f "$WORK/src/ffmpeg/ffbuild/config.log" ]]; then cp "$WORK/src/ffmpeg/ffbuild/config.log" "$OUT/reports/ffmpeg-config.log" || true; fi
+  fi
+}
+trap collect_failure EXIT
 python3 - "$ROOT/config/sources.json" "$SOURCES" "$WORK/src" <<'PY'
 import json, pathlib, subprocess, sys
 spec = json.load(open(sys.argv[1]))
@@ -68,6 +82,17 @@ PY
 build_autotools() (
   name="$1"; shift
   cd "$WORK/src/$name"
+  if [[ "$name" == vorbis && "$TARGET" == darwin-* ]]; then
+    python3 - <<'PATCH'
+from pathlib import Path
+file = Path('configure')
+text = file.read_text()
+flag = '-force_cpusubtype_ALL'
+if flag not in text:
+    raise RuntimeError('Receita Vorbis divergente: revisar correção do linker Darwin')
+file.write_text(text.replace(flag, ''))
+PATCH
+  fi
   if [[ "$name" == lame ]]; then
     config_dir="${SPOTDECK_GNU_CONFIG_DIR:-$(automake --print-libdir)}"
     while IFS= read -r -d '' file; do
@@ -86,6 +111,27 @@ build_autotools() (
 build_autotools ogg
 build_autotools vorbis
 build_autotools opus --disable-doc --disable-extra-programs
+(
+  cd "$WORK"
+  "$PKG_CONFIG" --static --print-errors --exists opus
+  "$PKG_CONFIG" --modversion opus
+  "$PKG_CONFIG" --static --cflags --libs opus
+  read -r -a opus_cflags <<< "$("$PKG_CONFIG" --static --cflags opus)"
+  read -r -a opus_libs <<< "$("$PKG_CONFIG" --static --libs opus)"
+  cat > opus-link.c <<'C'
+#include <opus_multistream.h>
+int main(void) {
+    int error, streams, coupled;
+    unsigned char mapping[2] = {0, 1};
+    OpusMSEncoder *encoder = opus_multistream_surround_encoder_create(48000, 2, 0, &streams, &coupled, mapping, OPUS_APPLICATION_AUDIO, &error);
+    OpusMSDecoder *decoder = opus_multistream_decoder_create(48000, 2, 1, 1, mapping, &error);
+    if (encoder) opus_multistream_encoder_destroy(encoder);
+    if (decoder) opus_multistream_decoder_destroy(decoder);
+    return 0;
+}
+C
+  "$CC" $CPPFLAGS $CFLAGS "${opus_cflags[@]}" opus-link.c $LDFLAGS "${opus_libs[@]}" -o "opus-link$EXE"
+) > "$OUT/reports/opus-link.txt" 2>&1
 build_autotools lame --disable-frontend --disable-nasm
 (
   cd "$WORK/src/zlib"
@@ -115,9 +161,12 @@ build_autotools lame --disable-frontend --disable-nasm
 )
 (
   cd "$WORK/src/ffmpeg"
-  FLAGS=("--prefix=$PREFIX" --disable-autodetect --disable-gpl --disable-nonfree --enable-version3 --disable-shared --enable-static --disable-ffplay --disable-ffprobe --disable-doc --enable-network --enable-libmp3lame --enable-libopus --enable-libvorbis --enable-openssl --enable-zlib --pkg-config-flags=--static "--extra-cflags=$CPPFLAGS $CFLAGS" "--extra-ldflags=$LDFLAGS" "--cc=$CC" "--ar=$AR" "--ranlib=$RANLIB" "--strip=$STRIP" "--extra-version=spotdeck-${VERSION##*-sd.}")
+  FLAGS=("--prefix=$PREFIX" --disable-autodetect --disable-gpl --disable-nonfree --enable-version3 --disable-shared --enable-static --disable-ffplay --disable-ffprobe --disable-doc --enable-network --enable-libmp3lame --enable-libopus --enable-libvorbis --enable-openssl --enable-zlib "--pkg-config=$PKG_CONFIG" --pkg-config-flags=--static "--extra-cflags=$CPPFLAGS $CFLAGS" "--extra-ldflags=$LDFLAGS" "--cc=$CC" "--ar=$AR" "--ranlib=$RANLIB" "--strip=$STRIP" "--extra-version=spotdeck-${VERSION##*-sd.}")
   if [[ -n "$CROSS" ]]; then FLAGS+=(--enable-w32threads); else FLAGS+=(--enable-pthreads); fi
-  ./configure "${FLAGS[@]}" ${FF_TARGET[@]+"${FF_TARGET[@]}"}
+  if ! ./configure "${FLAGS[@]}" ${FF_TARGET[@]+"${FF_TARGET[@]}"}; then
+    if [[ -f ffbuild/config.log ]]; then tail -n 100 ffbuild/config.log >&2; fi
+    exit 1
+  fi
   make -j"$JOBS" "ffmpeg$EXE"
   cp "ffmpeg$EXE" "$OUT/ffmpeg$EXE"
   "$STRIP" "$OUT/ffmpeg$EXE"

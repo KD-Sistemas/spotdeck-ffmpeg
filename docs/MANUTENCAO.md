@@ -14,3 +14,9 @@
 Os digests das dependências foram consultados nas fontes acima; a primeira execução verifica os bytes realmente baixados. Versões das ferramentas, compiladores e imagens de runner variam; os relatórios registram o ambiente. A receita usa ações oficiais por versão principal (não SHA imutável), ponto a endurecer após a primeira homologação e revisão da organização. Não alegar build bit a bit reproduzível. A execução no GitHub pode consumir minutos do plano privado, especialmente macOS; verificar a franquia da organização.
 
 A cada manutenção, revisar alertas de segurança e suporte upstream (FFmpeg, OpenSSL e demais), atualizar lock e impressão digital quando necessário mediante verificação oficial, incrementar `VERSION`, executar as cinco variantes, revisar inventário/links e homologar. Não recompilar FFmpeg a cada release do Player. A versão homologada e os hashes esperados devem ficar fixados no Player posteriormente.
+
+## Compilação econômica após a primeira tentativa
+
+Use `alvo` para compilar individualmente e mantenha o mesmo commit durante a coleta das variantes. Priorize Windows x64, depois Windows ia32 e Linux x64, deixando os runners macOS para depois. Preserve os artefatos antes que expirem. O `check-release.py` valida o conjunto completo obtido em execuções separadas; não precisa recompilar para montar o conjunto. Se a receita mudar, o verificador não aceita misturar commits, mesmo se `VERSION` continuar igual. A primeira versão candidata ainda não teve publicação; permanece `v6.1.7-sd.1`.
+
+Em macOS, a receita remove `-force_cpusubtype_ALL` do configure do Vorbis, opção legada incompatível com o linker atual. Para Windows, informa explicitamente `--pkg-config` ao configure do FFmpeg, preservando o isolamento por prefixo e o vínculo estático. A prova antecipada de ligação do Opus e os relatórios de falha não substituem a verificação nativa ou homologação manual. As alterações ainda precisam passar pela CI.

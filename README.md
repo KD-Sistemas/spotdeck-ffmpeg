@@ -14,9 +14,13 @@ Distribuição independente do executável FFmpeg para o SpotDeck Player e Studi
 git init -b main && git add . && git commit -m "Distribuição própria do FFmpeg" && git remote add origin git@github.com:KD-Sistemas/spotdeck-ffmpeg.git && git push -u origin main
 ```
 
-4. Em **Actions**, selecione **Compilar FFmpeg SpotDeck**, escolha **Run workflow**, branch `main`. Deixe `criar_rascunho` desmarcado na primeira execução. A organização precisa permitir GitHub Actions e as ações oficiais utilizadas. Não são necessários tokens adicionais para a compilação.
-5. Quando terminar, confira os sete jobs de compilação/verificação (cinco builds, duas verificações Windows), além do job de fontes. Baixe os artefatos `release-*` ou consulte os logs. `windows-input-*` são intermediários, não distribuíveis. Não publique no Player.
-6. Depois de verificar o primeiro resultado, caso queira criar uma release privada em rascunho, execute novamente com `criar_rascunho` marcado. O job final exige o sucesso das cinco variantes, confere os seis arquivos principais e seus hashes e cria somente um rascunho. Uma nova execução recompila; não reutiliza silenciosamente artefatos antigos. A publicação efetiva e a integração ao Player são decisões separadas.
+4. Em **Actions**, selecione **Compilar FFmpeg SpotDeck**, escolha **Run workflow**, branch `main`. Em `alvo`, escolha apenas a variante necessária (padrão `win32-x64`). Deixe `criar_rascunho` desmarcado. O job de fontes autentica os insumos, e apenas o alvo escolhido compila; Windows também executa a verificação nativa correspondente.
+5. Baixe os artefatos `release-<alvo>` aprovados e um `release-sources` do mesmo commit. `windows-input-*` são intermediários; `diagnostics-*` contém relatórios de falha, não executáveis distribuíveis. Não execute `todos` para corrigir uma plataforma isolada.
+6. Guarde as cinco variantes do mesmo commit e um pacote de fontes em uma pasta única, com os respectivos arquivos `.sha256` (sem subpastas). Na raiz do repositório daquele commit, execute `python3 scripts/check-release.py /caminho/para/pasta`. O verificador exige exatamente as cinco variantes, fontes, hashes e identidade de commit correspondentes. Não misture artefatos de commits distintos. Não é necessário recompilar para reunir os artefatos. A criação manual de um rascunho a partir desse conjunto validado e sua publicação dependem de autorização separada. O modo `todos` com `criar_rascunho` marcado permanece disponível e compila todas as plataformas antes de criar um rascunho.
+
+### Primeira execução após a correção
+
+A execução inicial foi cancelada depois de falhas no Vorbis (macOS) e na descoberta do Opus (Windows). A receita retira a opção antiga `-force_cpusubtype_ALL` do configure do Vorbis em Darwin, seleciona explicitamente o `pkg-config` do host com busca limitada ao prefixo da variante e verifica a ligação das funções Opus antes de compilar as dependências mais demoradas. Se a configuração do FFmpeg falhar, a CI conserva os relatórios. Nenhum binário da tentativa cancelada deve ser considerado aprovado.
 
 ## Variantes
 

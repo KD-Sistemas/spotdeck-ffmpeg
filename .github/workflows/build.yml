@@ -2,6 +2,17 @@ name: Compilar FFmpeg SpotDeck
 on:
   workflow_dispatch:
     inputs:
+      alvo:
+        description: 'Compilar apenas o alvo escolhido; todos somente após homologar a receita'
+        type: choice
+        default: win32-x64
+        options:
+          - win32-x64
+          - win32-ia32
+          - linux-x64
+          - darwin-arm64
+          - darwin-x64
+          - todos
       criar_rascunho:
         description: 'Criar release privada em rascunho após verificar as cinco variantes'
         type: boolean
@@ -15,11 +26,36 @@ jobs:
   sources:
     runs-on: ubuntu-22.04
     timeout-minutes: 25
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      windows: ${{ steps.plan.outputs.windows }}
+      has_windows: ${{ steps.plan.outputs.has_windows }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Selecionar plataformas
+        id: plan
+        env:
+          TARGET: ${{ inputs.alvo }}
+          DRAFT: ${{ inputs.criar_rascunho }}
+        run: |
+          python - <<'PY'
+          import json, os
+          targets = {'win32-x64': 'ubuntu-22.04', 'win32-ia32': 'ubuntu-22.04', 'linux-x64': 'ubuntu-22.04', 'darwin-arm64': 'macos-latest', 'darwin-x64': 'macos-15-intel'}
+          selected = os.environ['TARGET']
+          if selected != 'todos' and selected not in targets:
+              raise RuntimeError('Alvo inválido')
+          if os.environ['DRAFT'] == 'true' and selected != 'todos':
+              raise RuntimeError('Rascunho automático exige todos os alvos; para aproveitar builds individuais, use os artefatos conforme README')
+          names = list(targets) if selected == 'todos' else [selected]
+          windows = [name for name in names if name.startswith('win32-')]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('matrix=' + json.dumps({'include': [{'target': name, 'runner': targets[name]} for name in names]}), file=out)
+              print('windows=' + json.dumps({'target': windows}), file=out)
+              print('has_windows=' + str(bool(windows)).lower(), file=out)
+          PY
       - name: Verificar fontes oficiais
         run: python scripts/sources.py fetch sources
       - name: Arquivar fontes e receita correspondente
@@ -33,14 +69,14 @@ jobs:
           git rev-parse HEAD > work/source-bundle/build-commit.txt
           tar -czf "dist/release/spotdeck-ffmpeg-${version}-sources.tar.gz" -C work/source-bundle .
           (cd dist/release && sha256sum *.tar.gz > "spotdeck-ffmpeg-${version}-sources.tar.gz.sha256")
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: sources-inputs
           path: sources/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-sources
           path: dist/release/
@@ -51,40 +87,50 @@ jobs:
     needs: sources
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {target: darwin-arm64, runner: macos-latest}
-          - {target: darwin-x64, runner: macos-15-intel}
-          - {target: linux-x64, runner: ubuntu-22.04}
-          - {target: win32-x64, runner: ubuntu-22.04}
-          - {target: win32-ia32, runner: ubuntu-22.04}
+      matrix: ${{ fromJSON(needs.sources.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: sources-inputs
           path: sources
       - name: Preparar ferramentas macOS
         if: runner.os == 'macOS'
-        run: brew install automake nasm pkgconf gnupg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          set -euo pipefail
+          for entry in 'automake:automake' 'nasm:nasm' 'pkg-config:pkgconf' 'gpg:gnupg'; do
+            tool="${entry%%:*}"
+            formula="${entry#*:}"
+            command -v "$tool" >/dev/null || brew install "$formula"
+          done
       - name: Preparar ferramentas Linux
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential automake nasm pkg-config perl gnupg binutils
       - name: Preparar MinGW
         if: startsWith(matrix.target, 'win32-')
-        run: sudo apt-get install -y gcc-mingw-w64 g++-mingw-w64 binutils-mingw-w64
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          case "$TARGET" in
+            win32-x64) arch=x86-64 ;;
+            win32-ia32) arch=i686 ;;
+            *) exit 2 ;;
+          esac
+          sudo apt-get install -y "gcc-mingw-w64-$arch" "g++-mingw-w64-$arch" "binutils-mingw-w64-$arch"
       - name: Compilar
         shell: bash
         run: bash scripts/build.sh '${{ matrix.target }}'
       - name: Empacotar variante nativa
         if: ${{ !startsWith(matrix.target, 'win32-') }}
         run: python scripts/package.py '${{ matrix.target }}'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: ${{ !startsWith(matrix.target, 'win32-') }}
         with:
           name: release-${{ matrix.target }}
@@ -92,27 +138,35 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: startsWith(matrix.target, 'win32-')
         with:
           name: windows-input-${{ matrix.target }}
           path: dist/${{ matrix.target }}/
           if-no-files-found: error
           retention-days: 7
+      - name: Preservar diagnóstico de falha
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: diagnostics-${{ matrix.target }}
+          path: dist/${{ matrix.target }}/reports/
+          if-no-files-found: ignore
+          retention-days: 7
   verify-windows:
-    needs: build
+    needs: [sources, build]
+    if: needs.sources.outputs.has_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        target: [win32-x64, win32-ia32]
+      matrix: ${{ fromJSON(needs.sources.outputs.windows) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: windows-input-${{ matrix.target }}
           path: dist/${{ matrix.target }}
@@ -120,25 +174,33 @@ jobs:
         run: python scripts/verify.py '${{ matrix.target }}' 'dist/${{ matrix.target }}'
       - name: Empacotar
         run: python scripts/package.py '${{ matrix.target }}'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.target }}
           path: dist/release/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - name: Preservar diagnóstico de falha
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: diagnostics-verify-${{ matrix.target }}
+          path: dist/${{ matrix.target }}/reports/
+          if-no-files-found: ignore
+          retention-days: 7
   release:
     needs: [sources, build, verify-windows]
-    if: inputs.criar_rascunho && github.ref == 'refs/heads/main'
+    if: inputs.alvo == 'todos' && inputs.criar_rascunho && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: release-*
           path: dist/release

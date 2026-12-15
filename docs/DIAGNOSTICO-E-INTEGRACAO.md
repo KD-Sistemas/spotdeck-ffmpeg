@@ -27,3 +27,9 @@ Mantidos codecs, muxers, demuxers, filtros e protocolos nativos habilitáveis so
 ## Auditoria de produção independente
 
 O Hermes poderá extrair cada instalador correspondente à versão publicada e registrar tag, commit, asset, SHA-256 do instalador e executável (separados), `-version`, `-buildconf`, `-L`, arquitetura, dependências e caminho interno. Não é necessário anexar os executáveis. Um relatório pequeno basta. Se houver artefato confirmado como nonfree, recomendar suspensão da redistribuição correspondente e avaliação jurídica; não apagar releases ou alterar links por conta própria.
+
+## Conferência do snapshot do Player de 15/12/2026
+
+O pacote `Archive(20261215-231727).zip` contém `package.json`, `electron-builder.yml` e o código Electron; `release(1).yml` e `deploy(1).yml` foram recebidos separadamente. `package-lock.json` não veio nesse snapshot. O Player 1.0.45 ainda declara `ffmpeg-static` ^5.3.0, desempacota-o via `asarUnpack` e resolve o binário centralmente em `electron/modules/ffmpeg.ts` (Linux ainda prioriza o sistema). Há duas mensagens específicas em `handleStreaming.ts`. O workflow de release já compila o web uma vez e reutiliza `dist`/`dist-electron` nas cinco plataformas, mas instala dependências em cada job. As verificações de macOS apontam para `node_modules/ffmpeg-static`; Windows ia32 deve receber binário ia32 explicitamente. Não alterar o deploy do servidor neste ciclo.
+
+Não acionar `release:patch` ou tags para teste: o workflow atual cria uma release não explicitamente em rascunho, envia assets e registra o canal stable no Core de produção. Antes de integrar, separar homologação de publicação e fixar os binários aprovados; não recompilar FFmpeg nos builds normais do Player. A substituição depende de executáveis reais, hashes aprovados e do lockfile atual. Nenhum arquivo do Player foi modificado nesta correção da receita.
