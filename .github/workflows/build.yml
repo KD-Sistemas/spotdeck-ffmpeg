@@ -1,0 +1,154 @@
+name: Compilar FFmpeg SpotDeck
+on:
+  workflow_dispatch:
+    inputs:
+      criar_rascunho:
+        description: 'Criar release privada em rascunho após verificar as cinco variantes'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: spotdeck-ffmpeg-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  sources:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verificar fontes oficiais
+        run: python scripts/sources.py fetch sources
+      - name: Arquivar fontes e receita correspondente
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          mkdir -p dist/release work/source-bundle
+          git archive HEAD | tar -xf - -C work/source-bundle
+          cp -R sources work/source-bundle/
+          git rev-parse HEAD > work/source-bundle/build-commit.txt
+          tar -czf "dist/release/spotdeck-ffmpeg-${version}-sources.tar.gz" -C work/source-bundle .
+          (cd dist/release && sha256sum *.tar.gz > "spotdeck-ffmpeg-${version}-sources.tar.gz.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sources-inputs
+          path: sources/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-sources
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+  build:
+    needs: sources
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: darwin-arm64, runner: macos-latest}
+          - {target: darwin-x64, runner: macos-15-intel}
+          - {target: linux-x64, runner: ubuntu-22.04}
+          - {target: win32-x64, runner: ubuntu-22.04}
+          - {target: win32-ia32, runner: ubuntu-22.04}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: sources-inputs
+          path: sources
+      - name: Preparar ferramentas macOS
+        if: runner.os == 'macOS'
+        run: brew install automake nasm pkgconf gnupg
+      - name: Preparar ferramentas Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential automake nasm pkg-config perl gnupg binutils
+      - name: Preparar MinGW
+        if: startsWith(matrix.target, 'win32-')
+        run: sudo apt-get install -y gcc-mingw-w64 g++-mingw-w64 binutils-mingw-w64
+      - name: Compilar
+        shell: bash
+        run: bash scripts/build.sh '${{ matrix.target }}'
+      - name: Empacotar variante nativa
+        if: ${{ !startsWith(matrix.target, 'win32-') }}
+        run: python scripts/package.py '${{ matrix.target }}'
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(matrix.target, 'win32-') }}
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: startsWith(matrix.target, 'win32-')
+        with:
+          name: windows-input-${{ matrix.target }}
+          path: dist/${{ matrix.target }}/
+          if-no-files-found: error
+          retention-days: 7
+  verify-windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [win32-x64, win32-ia32]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-input-${{ matrix.target }}
+          path: dist/${{ matrix.target }}
+      - name: Verificar executável no Windows
+        run: python scripts/verify.py '${{ matrix.target }}' 'dist/${{ matrix.target }}'
+      - name: Empacotar
+        run: python scripts/package.py '${{ matrix.target }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+  release:
+    needs: [sources, build, verify-windows]
+    if: inputs.criar_rascunho && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist/release
+          merge-multiple: true
+      - name: Validar conjunto de distribuição
+        run: python scripts/check-release.py dist/release
+      - name: Criar somente rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          gh release create "$version" dist/release/* --draft --target "$GITHUB_SHA" --title "SpotDeck FFmpeg $version — homologação" --notes "Compilação verificada na CI. Homologação manual nas cinco variantes e revisão de conformidade obrigatórias antes de qualquer distribuição."

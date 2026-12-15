@@ -1,0 +1,16 @@
+# Manutenção
+
+`VERSION` identifica versão upstream e revisão da distribuição: `v6.1.7-sd.1`. Alterar revisão quando mudar insumo, opção ou ferramenta relevante. Não sobrescrever assets de versão já publicada; usar outra revisão e homologar novamente. O workflow não executa em pushes/tags comuns, somente sob acionamento manual. Um rascunho preexistente deve ser administrado explicitamente pelo responsável.
+
+## Base e fontes
+
+- FFmpeg 6.1.7, lançado em 02/12/2026: https://ffmpeg.org/download.html . A escolha mantém a família 6.1 do pacote anterior. A receita autentica o tarball pela chave oficial `FCF986EA15E6E293A5644F10B4322F04D67658D8`, registra o SHA-256 e conserva a assinatura. Não foi obtido hash fixo independente nem commit Git upstream nesta entrega; a identidade do insumo é a release assinada e o hash efetivo registrado. A autenticação acontece no job de fontes e é repetida em cada build. Não substituir assinatura por hash baixado junto sem revisão.
+- Opus 1.6.1: https://opus-codec.org/downloads/ .
+- Ogg/Vorbis: https://xiph.org/downloads/ .
+- LAME 3.100: https://sourceforge.net/projects/lame/files/lame/3.100/ .
+- OpenSSL 3.5.10: https://github.com/openssl/openssl/releases/tag/openssl-3.5.10 ; digest oficial do asset em https://github.com/openssl/openssl/releases/expanded_assets/openssl-3.5.10 .
+- zlib 1.3.2: https://www.zlib.net/?source=dplot ; archive fossil. Versão fixada, sem alegar que seja a revisão mais recente.
+
+Os digests das dependências foram consultados nas fontes acima; a primeira execução verifica os bytes realmente baixados. Versões das ferramentas, compiladores e imagens de runner variam; os relatórios registram o ambiente. A receita usa ações oficiais por versão principal (não SHA imutável), ponto a endurecer após a primeira homologação e revisão da organização. Não alegar build bit a bit reproduzível. A execução no GitHub pode consumir minutos do plano privado, especialmente macOS; verificar a franquia da organização.
+
+A cada manutenção, revisar alertas de segurança e suporte upstream (FFmpeg, OpenSSL e demais), atualizar lock e impressão digital quando necessário mediante verificação oficial, incrementar `VERSION`, executar as cinco variantes, revisar inventário/links e homologar. Não recompilar FFmpeg a cada release do Player. A versão homologada e os hashes esperados devem ficar fixados no Player posteriormente.
