@@ -97,4 +97,37 @@ with tempfile.TemporaryDirectory() as work:
                 raise RuntimeError('Pacote de fontes não corresponde à execução selecionada')
         final_name = name if commit == canonical_commit else f'{base}-sources-{commit}.tar.gz'
         copy_asset(path, digest, final_name)
-subprocess.run([sys.executable, str(root / 'scripts/check-release.py'), str(output), '--equivalent-recipes'], check=True)
+validation = subprocess.run([sys.executable, str(root / 'scripts/check-release.py'), str(output), '--equivalent-recipes'])
+if validation.returncode:
+    print('Consolidação bloqueada. Conferindo o artefato intermediário original do Windows x64, sem recompilar.', flush=True)
+    try:
+        with tempfile.TemporaryDirectory() as diagnostic:
+            raw = pathlib.Path(diagnostic)
+            subprocess.run(['gh', 'run', 'download', str(original['id']), '--repo', repo, '--name', 'windows-input-win32-x64', '--dir', str(raw)], check=True)
+            with (raw / 'ffmpeg.exe').open('rb') as stream:
+                original_hash = hashlib.file_digest(stream, 'sha256').hexdigest()
+            original_sources = json.loads((raw / 'reports/sources-verified.json').read_text(encoding='utf-8-sig'))
+            original_commit = (raw / 'reports/build-commit.txt').read_text(encoding='utf-8-sig').strip()
+            with zipfile.ZipFile(output / f'{base}-win32-x64.zip') as z:
+                manifest = json.loads(z.read('manifest.json'))
+                revalidated_sources = json.loads(z.read('reports/sources-verified.json'))
+                with z.open('ffmpeg.exe') as stream:
+                    revalidated_hash = hashlib.file_digest(stream, 'sha256').hexdigest()
+            name = f'{base}-sources-{original["head_sha"]}.tar.gz' if original['head_sha'] != canonical_commit else f'{base}-sources.tar.gz'
+            with tarfile.open(output / name, 'r:gz') as tar:
+                archived_sources = json.load(tar.extractfile('./sources/sources-verified.json'))
+            print(json.dumps({
+                'originalRun': original['id'],
+                'originalCommit': original_commit,
+                'expectedCommit': original['head_sha'],
+                'originalBinarySha256': original_hash,
+                'revalidatedBinarySha256': revalidated_hash,
+                'manifestBinarySha256': manifest['sha256'],
+                'originalReportMatchesRevalidatedReport': original_sources == revalidated_sources,
+                'originalReportMatchesSourceArchive': original_sources == archived_sources,
+                'revalidatedReportMatchesManifest': revalidated_sources == manifest['sources'],
+                'originalSources': original_sources,
+            }, ensure_ascii=False, indent=2), flush=True)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile, tarfile.TarError) as error:
+        print(f'Diagnóstico complementar indisponível: {error}', flush=True)
+    raise SystemExit(validation.returncode)

@@ -37,6 +37,26 @@ def digest(stream):
     return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def differences(expected, actual, path='sources'):
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        for key in sorted(expected.keys() | actual.keys()):
+            field = f'{path}.{key}'
+            if key not in expected:
+                yield f'{field}: campo inesperado: {actual[key]!r}'
+            elif key not in actual:
+                yield f'{field}: campo ausente; esperado {expected[key]!r}'
+            else:
+                yield from differences(expected[key], actual[key], field)
+    elif type(expected) is not type(actual) or expected != actual:
+        yield f'{path}: esperado {expected!r}; recebido {actual!r}'
+
+
+def require_sources(expected, actual, label):
+    mismatches = list(differences(expected, actual))
+    if mismatches:
+        raise RuntimeError(f'{label}:\n' + '\n'.join(mismatches))
+
+
 for name in archives + source_archives:
     with (folder / name).open('rb') as stream:
         actual = digest(stream)
@@ -69,8 +89,7 @@ for name in source_archives:
 if args.equivalent_recipes:
     allowed_changes = {'.github/workflows/verify-existing.yml', 'scripts/verify.py', 'README.md', 'docs/MANUTENCAO.md'}
     for commit, manifest in sources_by_commit.items():
-        if manifest != sources_by_commit[canonical_commit]:
-            raise RuntimeError(f'Insumos diferentes entre receitas: {commit}')
+        require_sources(sources_by_commit[canonical_commit], manifest, f'Insumos diferentes entre receitas: {commit}')
         subprocess.run(['git', '-C', str(root), 'merge-base', '--is-ancestor', commit, 'HEAD'], check=True)
         changed = set(git('diff', '--name-only', '--no-renames', canonical_commit, commit).decode().splitlines())
         if not changed <= allowed_changes:
@@ -81,8 +100,23 @@ for target, archive in zip(targets, archives):
     with zipfile.ZipFile(folder / archive) as z:
         manifest = json.loads(z.read('manifest.json'))
         commit = manifest['buildCommit']
-        if commit not in sources_by_commit or (manifest['target'], manifest['distribution'], manifest['sources']) != (target, version, sources_by_commit[commit]):
-            raise RuntimeError(f'Manifesto inconsistente: {target}')
+        if commit not in sources_by_commit:
+            raise RuntimeError(f'Commit sem fontes correspondentes: {target}: {commit}; disponíveis: {sorted(sources_by_commit)}')
+        if manifest['target'] != target or manifest['distribution'] != version:
+            raise RuntimeError(f'Alvo ou versão divergente: {target}: {manifest["target"]!r}, {manifest["distribution"]!r}; versão esperada: {version}')
+        reported_sources = json.loads(z.read('reports/sources-verified.json'))
+        print(f'{target}: comparando fontes do commit {commit} ({source_names[commit]})', flush=True)
+        problems = []
+        for label, expected_sources, actual_sources in (
+            ('Manifesto versus pacote de fontes', sources_by_commit[commit], manifest['sources']),
+            ('Relatório do build versus pacote de fontes', sources_by_commit[commit], reported_sources),
+            ('Manifesto versus relatório do build', reported_sources, manifest['sources']),
+        ):
+            mismatches = list(differences(expected_sources, actual_sources))
+            if mismatches:
+                problems.append(label + ':\n' + '\n'.join(mismatches))
+        if problems:
+            raise RuntimeError(f'Fontes inconsistentes: {target} ({commit})\n' + '\n'.join(problems))
         used_commits.add(commit)
         executable = 'ffmpeg.exe' if target.startswith('win32-') else 'ffmpeg'
         if manifest['file'] != executable or manifest['status'] != 'verificado-tecnicamente-na-ci; homologacao-manual-pendente':
