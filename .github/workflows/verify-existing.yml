@@ -1,0 +1,89 @@
+name: Revalidar FFmpeg Windows existente
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID numérico da execução original de Compilar FFmpeg SpotDeck (não o número # da execução)'
+        type: string
+        required: true
+      alvo:
+        description: 'Variante Windows já compilada'
+        type: choice
+        default: win32-x64
+        options:
+          - win32-x64
+          - win32-ia32
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Conferir origem do artefato
+        id: origin
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.run_id }}
+        run: |
+          if ($env:SOURCE_RUN -notmatch '^[0-9]+$') { throw 'ID de execução inválido' }
+          $response = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SOURCE_RUN"
+          if ($LASTEXITCODE -ne 0) { throw 'Não foi possível consultar a execução original' }
+          $run = $response | ConvertFrom-Json
+          if ($run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or $run.event -ne 'workflow_dispatch' -or $run.head_branch -ne 'main' -or ($run.path -split '@', 2)[0] -ne '.github/workflows/build.yml' -or $run.status -ne 'completed') {
+            throw 'A origem precisa ser uma execução concluída do workflow de compilação na main deste repositório'
+          }
+          $commit = $run.head_sha
+          if ($commit -notmatch '^[0-9a-f]{40}$') { throw 'Commit de origem inválido' }
+          git merge-base --is-ancestor $commit HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Commit original não pertence ao histórico da revisão atual' }
+          git diff --quiet $commit HEAD -- VERSION config/sources.json scripts/build.sh scripts/sources.py docs/LICENCIAMENTO.md .github/workflows/build.yml
+          if ($LASTEXITCODE -ne 0) { throw 'A receita de compilação mudou; não reutilize este executável' }
+          "commit=$commit" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-input-${{ inputs.alvo }}
+          path: dist/${{ inputs.alvo }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+      - name: Verificar proveniência e executar verificações nativas
+        shell: pwsh
+        env:
+          TARGET: ${{ inputs.alvo }}
+          SOURCE_COMMIT: ${{ steps.origin.outputs.commit }}
+          SOURCE_RUN: ${{ inputs.run_id }}
+        run: |
+          $folder = "dist/$env:TARGET"
+          $commit = (Get-Content "$folder/reports/build-commit.txt" -Raw).Trim()
+          if ($commit -ne $env:SOURCE_COMMIT) { throw 'Commit do artefato não corresponde à execução original' }
+          if ((Get-Content "$folder/VERSION" -Raw).Trim() -ne (Get-Content VERSION -Raw).Trim()) { throw 'Versão do artefato divergente' }
+          $provenance = "sourceRun=$env:SOURCE_RUN`nbuildCommit=$commit`nverifyCommit=$env:GITHUB_SHA"
+          Set-Content -Path "$folder/reports/revalidation.txt" -Value $provenance -Encoding utf8
+          python scripts/verify.py $env:TARGET $folder
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/package.py $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: revalidated-${{ inputs.alvo }}
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Preservar diagnóstico de falha
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: diagnostics-revalidation-${{ inputs.alvo }}
+          path: dist/${{ inputs.alvo }}/reports/
+          if-no-files-found: ignore
+          retention-days: 7
