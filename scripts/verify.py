@@ -46,7 +46,7 @@ def architecture():
 
 
 def dependencies():
-    text = (REPORTS / 'linked-libraries.txt').read_text(errors='replace')
+    text = (REPORTS / 'linked-libraries.txt').read_text(encoding='utf-8', errors='replace')
     if TARGET.startswith('darwin-'):
         for line in text.splitlines()[1:]:
             lib = line.strip().split(' (', 1)[0]
@@ -123,7 +123,7 @@ dependencies()
 version = run('-version')
 license_text = run('-L')
 buildconf = run('-buildconf')
-expected = (OUT / 'VERSION').read_text().strip()
+expected = (OUT / 'VERSION').read_text(encoding='utf-8').strip()
 require(re.search(r'(?m)^ffmpeg version ' + re.escape(expected[1:].split('-sd.')[0]) + r'-spotdeck-' + re.escape(expected.split('-sd.')[1]) + r'\b', version), 'Versão do executável divergente')
 require('GNU Lesser General Public License' in license_text and 'version 3' in license_text.lower(), 'LGPL v3 não identificada')
 require(not re.search(r'--enable-(gpl|nonfree)(?:\s|$)|nonfree and unredistributable', version + license_text + buildconf, re.I), 'Configuração incompatível')
@@ -140,6 +140,6 @@ inventory('-protocols',['file','pipe','http','https','tcp','tls','icecast'],'pro
 smoke()
 with BIN.open('rb') as stream:
     digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-manifest = {'distribution':expected,'target':TARGET,'file':BIN.name,'bytes':BIN.stat().st_size,'sha256':digest,'license':'LGPL-3.0-or-later (declaração do executável verificada; revisão de conformidade pendente)','buildCommit':(REPORTS/'build-commit.txt').read_text().strip(),'sources':json.loads((REPORTS/'sources-verified.json').read_text()),'status':'verificado-tecnicamente-na-ci; homologacao-manual-pendente'}
+manifest = {'distribution':expected,'target':TARGET,'file':BIN.name,'bytes':BIN.stat().st_size,'sha256':digest,'license':'LGPL-3.0-or-later (declaração do executável verificada; revisão de conformidade pendente)','buildCommit':(REPORTS/'build-commit.txt').read_text(encoding='utf-8').strip(),'sources':json.loads((REPORTS/'sources-verified.json').read_text(encoding='utf-8')),'status':'verificado-tecnicamente-na-ci; homologacao-manual-pendente'}
 (OUT/'manifest.json').write_text(json.dumps(manifest, indent=2, ensure_ascii=False)+'\n',encoding='utf-8')
 print(f'OK: {TARGET} {expected} {digest}')

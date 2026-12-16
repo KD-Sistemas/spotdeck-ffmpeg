@@ -61,6 +61,71 @@ def copy_asset(path, digest, name):
     (output / (name + '.sha256')).write_text(f'{digest}  {name}\n')
 
 
+def repair_windows_manifest(path, archive_hash, target, build, verification, directory):
+    if not target.startswith('win32-'):
+        return path, archive_hash
+    with zipfile.ZipFile(path) as z:
+        original_manifest = z.read('manifest.json')
+        manifest = json.loads(original_manifest)
+        report_bytes = z.read('reports/sources-verified.json')
+        reported_sources = json.loads(report_bytes)
+        if manifest['sources'] == reported_sources:
+            return path, archive_hash
+        expected = 'LGPL-3.0-or-later (configuração pretendida)'
+        damaged = expected.encode('utf-8').decode('cp1252')
+        if reported_sources['ffmpeg']['license'] != expected or manifest['sources']['ffmpeg']['license'] != damaged:
+            raise RuntimeError(f'Divergência não autorizada no manifesto: {target}')
+        corrected_sources = json.loads(json.dumps(manifest['sources']))
+        corrected_sources['ffmpeg']['license'] = expected
+        if corrected_sources != reported_sources:
+            raise RuntimeError(f'Existem divergências além da codificação conhecida: {target}')
+        raw = directory / 'original-build'
+        raw.mkdir()
+        subprocess.run(['gh', 'run', 'download', str(build['id']), '--repo', repo, '--name', 'windows-input-' + target, '--dir', str(raw)], check=True)
+        original_report = (raw / 'reports/sources-verified.json').read_bytes()
+        original_commit = (raw / 'reports/build-commit.txt').read_text(encoding='utf-8').strip()
+        if original_report != report_bytes or original_commit != build['head_sha'] or manifest['buildCommit'] != original_commit:
+            raise RuntimeError(f'Proveniência original divergente: {target}')
+        with (raw / 'ffmpeg.exe').open('rb') as stream:
+            original_binary_hash = hashlib.file_digest(stream, 'sha256').hexdigest()
+        with z.open('ffmpeg.exe') as stream:
+            binary_hash = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if manifest['file'] != 'ffmpeg.exe' or original_binary_hash != binary_hash or binary_hash != manifest['sha256'] or z.getinfo('ffmpeg.exe').file_size != manifest['bytes']:
+            raise RuntimeError(f'Executável original divergente: {target}')
+        evidence = 'reports/manifest-before-utf8-repair.json'
+        repair_report = 'reports/manifest-utf8-repair.json'
+        if len(z.namelist()) != len(set(z.namelist())) or evidence in z.namelist() or repair_report in z.namelist():
+            raise RuntimeError(f'Entradas inesperadas no ZIP: {target}')
+        manifest['sources'] = corrected_sources
+        corrected_path = directory / ('utf8-' + path.name)
+        with zipfile.ZipFile(corrected_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as corrected:
+            for item in z.infolist():
+                data = z.read(item)
+                if item.filename == 'manifest.json':
+                    data = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+                corrected.writestr(item, data)
+            corrected.writestr(evidence, original_manifest)
+            corrected.writestr(repair_report, json.dumps({
+                'field': 'sources.ffmpeg.license',
+                'reason': 'UTF-8 decoded as Windows-1252',
+                'originalBuildRun': build['id'],
+                'verificationRun': verification['id'],
+                'buildCommit': original_commit,
+                'originalArchiveSha256': archive_hash,
+                'originalManifestSha256': hashlib.sha256(original_manifest).hexdigest(),
+                'binarySha256': binary_hash,
+                'originalReportSha256': hashlib.sha256(original_report).hexdigest(),
+            }, indent=2) + '\n')
+    with zipfile.ZipFile(corrected_path) as z:
+        with z.open('ffmpeg.exe') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != binary_hash:
+                raise RuntimeError(f'Executável alterado no reempacotamento: {target}')
+    with corrected_path.open('rb') as stream:
+        corrected_hash = hashlib.file_digest(stream, 'sha256').hexdigest()
+    print(f'{target}: corrigida exclusivamente a codificação do manifesto; executável preservado: {binary_hash}', flush=True)
+    return corrected_path, corrected_hash
+
+
 builds = runs('build.yml')
 revalidations = runs('verify-existing.yml')
 original = get_run(builds, os.environ['RUN_WIN_X64_BUILD'], 'build.yml', 'failure')
@@ -86,6 +151,7 @@ with tempfile.TemporaryDirectory() as work:
                 provenance = dict(line.split('=', 1) for line in z.read('reports/revalidation.txt').decode('utf-8-sig').splitlines() if line)
                 if provenance != {'sourceRun': str(build['id']), 'buildCommit': build['head_sha'], 'verifyCommit': verification['head_sha']}:
                     raise RuntimeError('Revalidação Windows x64 não corresponde ao build selecionado')
+        path, digest = repair_windows_manifest(path, digest, target, build, verification, temp / target)
         copy_asset(path, digest, archive)
         source_runs.setdefault(build['head_sha'], build)
         print(f'{target}: build #{build["run_number"]} ({build["id"]}), artefato de #{verification["run_number"]} ({verification["id"]})', flush=True)

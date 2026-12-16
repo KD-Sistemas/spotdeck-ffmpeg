@@ -8,8 +8,8 @@ import zipfile
 root = pathlib.Path(__file__).resolve().parents[1]
 target = sys.argv[1]
 folder = root / 'dist' / target
-manifest = json.loads((folder / 'manifest.json').read_text())
-version = (root / 'VERSION').read_text().strip()
+manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
+version = (root / 'VERSION').read_text(encoding='utf-8').strip()
 if manifest['target'] != target or manifest['distribution'] != version:
     raise RuntimeError('Manifesto divergente')
 with (folder / manifest['file']).open('rb') as stream:
