@@ -24,3 +24,9 @@ Em macOS, a receita remove `-force_cpusubtype_ALL` do configure do Vorbis, opç�
 ## Segunda tentativa Windows — 15/12/2026
 
 O Opus 1.6.1 foi localizado pelo pkg-config, mas o teste de vinculação falhou com `__memcpy_chk` e `__memset_chk`. A receita verifica o arquivo estático libssp.a do MinGW e seus símbolos antes da compilação, registra o caminho e os símbolos, declara `-lssp` em `Libs.private` do opus.pc instalado somente para Windows e mantém `--static` no pkg-config e `-static` no linker. O Opus e sua prova de vinculação passam a anteceder Ogg/Vorbis, LAME, zlib e OpenSSL. O arquivo opus.pc efetivo fica nos relatórios. Não desabilitar as proteções de memória. A verificação de DLLs já existente permanece obrigatória. A correção ainda precisa passar pela CI; executar apenas win32-x64 inicialmente. Não misturar artefatos de commits diferentes.
+
+## Terceira tentativa Windows — 15/12/2026
+
+A execução #4, commit `440fed4`, concluiu a compilação Windows x64. A verificação nativa parou na lista de DLLs por `AVICAP32.dll`, biblioteca de captura multimídia do Windows documentada pela Microsoft (https://learn.microsoft.com/pt-br/windows/win32/api/vfw/nf-vfw-capcreatecapturewindowa). O verificador aceita explicitamente essa DLL, registra a lista completa e reúne todos os nomes não autorizados em uma única falha. Não aceita novas DLLs por aproximação nem altera a receita. As verificações de execução ainda precisam concluir.
+
+O workflow manual de revalidação recupera o artefato intermediário da execução original sem compilar novamente, verifica origem e commit e exige a receita inalterada. O manifesto conserva o commit original e os relatórios registram o commit do verificador. Não publica releases; o conjunto final ainda exige um único commit de build e as fontes correspondentes. O repositório tornou-se público; runners padrão não consomem franquia privada, mas a revalidação também evita tempo de compilação desnecessário.

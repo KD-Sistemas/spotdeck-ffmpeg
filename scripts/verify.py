@@ -55,10 +55,12 @@ def dependencies():
     elif TARGET.startswith('win32-'):
         dlls = re.findall(r'DLL Name:\s*(\S+)', text, re.I)
         require(dlls, 'Nenhuma DLL registrada')
-        allowed = set('advapi32 bcrypt crypt32 gdi32 iphlpapi kernel32 msvcrt ntdll ole32 oleaut32 psapi secur32 shell32 shlwapi user32 userenv version winmm ws2_32 wldap32 normaliz setupapi ucrtbase'.split())
-        for dll in dlls:
-            name = dll.lower().removesuffix('.dll')
-            require(name in allowed or name.startswith('api-ms-win-crt-'), f'DLL não aprovada: {dll}')
+        allowed = set('advapi32 avicap32 bcrypt crypt32 gdi32 iphlpapi kernel32 msvcrt ntdll ole32 oleaut32 psapi secur32 shell32 shlwapi user32 userenv version winmm ws2_32 wldap32 normaliz setupapi ucrtbase'.split())
+        dlls = sorted(set(dll.lower() for dll in dlls))
+        names = {dll: dll.removesuffix('.dll') for dll in dlls}
+        unapproved = [dll for dll, name in names.items() if name not in allowed and not name.startswith('api-ms-win-crt-')]
+        (REPORTS / 'windows-dlls.txt').write_text('\n'.join(dlls) + '\n', encoding='utf-8')
+        require(not unapproved, 'DLLs não aprovadas: ' + ', '.join(unapproved))
     else:
         require('not found' not in text, 'Biblioteca Linux ausente')
         allowed = re.compile(r'^(?:linux-vdso\.so\.1|ld-linux-x86-64\.so\.2|lib(?:c|m|dl|pthread|rt|gcc_s|atomic|resolv)\.so(?:\.\d+)*)$')

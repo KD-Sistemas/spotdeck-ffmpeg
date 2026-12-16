@@ -1,12 +1,12 @@
 # SpotDeck FFmpeg
 
-Distribuição independente do executável FFmpeg para o SpotDeck Player e Studio. Repositório previsto: `KD-Sistemas/spotdeck-ffmpeg` (privado).
+Distribuição independente do executável FFmpeg para o SpotDeck Player e Studio. Repositório público: `KD-Sistemas/spotdeck-ffmpeg`.
 
 **Versão candidata inicial:** `v6.1.7-sd.1`. Este pacote contém a receita de compilação e verificação, não binários já compilados ou homologados. Nenhuma alteração no repositório do Player é necessária para a primeira execução.
 
 ## Instalação no GitHub
 
-1. Crie o repositório privado `spotdeck-ffmpeg` na organização `KD-Sistemas`, com branch `main`, sem README inicial caso vá enviar o projeto via Git.
+1. Crie o repositório `spotdeck-ffmpeg` na organização `KD-Sistemas`, com branch `main`, sem README inicial caso vá enviar o projeto via Git.
 2. Extraia este ZIP e abra a pasta `spotdeck-ffmpeg`. Inclua os arquivos ocultos `.github` e `.gitignore`.
 3. Envie o conteúdo para `main` com seu procedimento habitual. Alternativamente, para uma pasta recém-extraída e um repositório remoto vazio:
 
@@ -21,6 +21,12 @@ git init -b main && git add . && git commit -m "Distribuição própria do FFmpe
 ### Primeira execução após a correção
 
 A execução inicial foi cancelada depois de falhas no Vorbis (macOS) e na descoberta do Opus (Windows). A receita retira a opção antiga `-force_cpusubtype_ALL` do configure do Vorbis em Darwin, seleciona explicitamente o `pkg-config` do host com busca limitada ao prefixo da variante e verifica a ligação das funções Opus antes de compilar as dependências mais demoradas. Se a configuração do FFmpeg falhar, a CI conserva os relatórios. Nenhum binário da tentativa cancelada deve ser considerado aprovado.
+
+## Revalidar Windows sem recompilar
+
+Quando o build Windows concluir e apenas a verificação nativa falhar, use **Actions → Revalidar FFmpeg Windows existente → Run workflow**, na branch `main`. Informe `run_id` (número da URL `/actions/runs/<ID>`, não o número `#` da interface) e `alvo`. A execução original precisa estar concluída, pertencer a este repositório e à main, ter a receita de compilação inalterada e conservar o artefato `windows-input-<alvo>` (7 dias). O workflow usa apenas o runner Windows, sem baixar novamente as fontes ou compilar.
+
+Todas as verificações existentes continuam obrigatórias. Em caso de sucesso, `revalidated-<alvo>` contém o pacote técnico candidato. Em caso de falha, `diagnostics-revalidation-<alvo>` preserva os relatórios, incluindo `windows-dlls.txt` com a lista completa. `reports/revalidation.txt` distingue o commit do build, o commit da verificação e a execução original. Não altera o `buildCommit` do manifesto. Guarde também `release-sources` da execução original. O verificador do conjunto final continua exigindo as cinco variantes do mesmo commit: não misture esta revalidação com variantes de outro commit nem publique automaticamente. A revalidação evita recompilações de diagnóstico; a coleta definitiva seguirá a regra de proveniência existente.
 
 ## Variantes
 
