@@ -1,0 +1,78 @@
+name: Consolidar FFmpeg existente
+on:
+  workflow_dispatch:
+    inputs:
+      windows_x64_build:
+        description: 'Número # do build original Windows x64'
+        type: string
+        default: '4'
+        required: true
+      windows_x64_verify:
+        description: 'Número # do workflow Revalidar FFmpeg Windows existente'
+        type: string
+        default: '1'
+        required: true
+      windows_ia32:
+        description: 'Número # do build Windows ia32'
+        type: string
+        default: '5'
+        required: true
+      linux_x64:
+        description: 'Número # do build Linux x64'
+        type: string
+        default: '6'
+        required: true
+      macos_arm64:
+        description: 'Número # do build macOS ARM64'
+        type: string
+        default: '7'
+        required: true
+      macos_x64:
+        description: 'Número # do build macOS Intel'
+        type: string
+        default: '8'
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: spotdeck-ffmpeg-consolidation
+  cancel-in-progress: false
+jobs:
+  consolidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Reunir e verificar os artefatos aprovados
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_WIN_X64_BUILD: ${{ inputs.windows_x64_build }}
+          RUN_WIN_X64_VERIFY: ${{ inputs.windows_x64_verify }}
+          RUN_WIN_IA32: ${{ inputs.windows_ia32 }}
+          RUN_LINUX: ${{ inputs.linux_x64 }}
+          RUN_MAC_ARM64: ${{ inputs.macos_arm64 }}
+          RUN_MAC_X64: ${{ inputs.macos_x64 }}
+        run: python scripts/collect-release.py dist/consolidated
+      - name: Criar somente rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo 'Já existe uma release ou rascunho para esta versão. Nenhum asset será sobrescrito.'
+            exit 1
+          fi
+          gh release create "$version" dist/consolidated/* --draft --target "$GITHUB_SHA" --title "SpotDeck FFmpeg $version — homologação" --notes 'Cinco variantes recuperadas das execuções originais, sem recompilação. Fontes correspondentes preservadas por commit; consulte manifest.json de cada variante. Verificação técnica de CI concluída. Homologação no Player e revisão de licenciamento pendentes. Não publicar antes da aprovação.'
